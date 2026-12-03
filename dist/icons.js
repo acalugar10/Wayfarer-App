@@ -1,0 +1,37 @@
+const paths = {
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m15.7 8.3-2.1 5.3-5.3 2.1 2.1-5.3 5.3-2.1Z"/>',
+  luggage: '<rect x="4" y="7" width="16" height="14" rx="2"/><path d="M9 7V4h6v3M8 11v6m8-6v6"/>',
+  ticket: '<path d="M4 5h16a1 1 0 0 1 1 1v3a3 3 0 1 0 0 6v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a3 3 0 1 0 0-6V6a1 1 0 0 1 1-1Z"/><path d="M15 5v2m0 4v2m0 4v2"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderOpen: '<path d="M3 18V7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2"/><path d="M3 18 6 11h15a1 1 0 0 1 .9 1.4l-2.6 6a2 2 0 0 1-1.8 1.2H5a2 2 0 0 1-2-1.6Z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  shield: '<path d="M12 22c5-2 8-5.5 8-10V5l-8-3-8 3v7c0 4.5 3 8 8 10Z"/><path d="m9 12 2 2 4-4"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  pin: '<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  route: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h8a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h8"/>',
+  plane: '<path d="M17 3.8 7.3 13.5l-4.1-.7-1.4 1.4 4.2 2.4 2.4 4.2 1.4-1.4-.7-4.1 9.7-9.7a2 2 0 0 0-1.8-1.8Z"/><path d="m13.3 7.5-6-2-1.6 1.6 4.4 3.6m6.8-1.2 2 6-1.6 1.6-3.6-4.4"/>',
+  train: '<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14m-7-8v8m-4 7-2 3m10-3 2 3M8.5 14.5h.01m7 0h.01"/>',
+  bus: '<rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 11h16M8 4V3m8 1V3M7 18v2m10-2v2m-9-5h.01m8 0h.01"/>',
+  home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
+  file: '<path d="M6 3h7l5 5v13H6zM13 3v6h5M9 13h6m-6 4h6"/>',
+  view: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/>',
+  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  edit: '<path d="m5 15 10-10 4 4L9 19l-5 1zM13 7l4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
+  download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  paperclip: '<path d="m9 12 5-5a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l8-8"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+};
+
+export function icon(name, className = '') {
+  return `<svg class="icon ${className}" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
+}
