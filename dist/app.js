@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 import { drawLocationIllustration } from './location-art.js';
-import { openWallet, readWallet, saveTrip, saveBooking, deleteBooking, deleteTrip } from './storage.js';
+import { openWallet, readWallet, restoreWallet, saveTrip, saveBudget, saveBooking, saveExpense, deleteBooking, deleteExpense, deleteTrip } from './storage.js';
 
 const types = {
   plane: { label: 'Flight', icon: 'plane', action: 'View ticket' },
@@ -8,6 +8,8 @@ const types = {
   bus: { label: 'Bus', icon: 'bus', action: 'View ticket' },
   stay: { label: 'Stay', icon: 'home', action: 'View booking' },
 };
+const currencies = ['EUR', 'RON', 'USD', 'GBP', 'DKK'];
+const categories = ['Food', 'Transport', 'Stay', 'Activities', 'Other'];
 
 const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
@@ -19,8 +21,13 @@ const toast = document.querySelector('#toast');
 let db;
 let trips = [];
 let bookings = [];
+let expenses = [];
+let bank = {};
+let sandbox = { key: '', rows: [], loading: false, error: '' };
+const localBankApp = location.protocol === 'http:' && location.hostname === '127.0.0.1';
 let view = 'trips';
 let selectedId;
+let budgetOpen = false;
 let filter = 'all';
 let query = '';
 let documentsTripId = '';
@@ -58,12 +65,16 @@ function plural(count, noun) {
 
 function tripStatus(trip) {
   if (trip.sample) return 'Example trip';
-  const date = new Date();
-  const today = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map(value => String(value).padStart(2, '0')).join('-');
+  const today = todayDate();
   if (trip.end < today) return 'Past trip';
   if (trip.start > today) return 'Upcoming trip';
   return 'In progress';
+}
+
+function todayDate() {
+  const date = new Date();
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(value => String(value).padStart(2, '0')).join('-');
 }
 
 function mapLink(address) {
@@ -76,9 +87,12 @@ function activeTrip() {
 
 function updateRoute() {
   const hash = location.hash.slice(1);
-  if (hash.startsWith('trip/') && tripById(hash.slice(5))) {
+  const tripRoute = /^trip\/([^/]+)(\/budget)?$/.exec(hash);
+  budgetOpen = false;
+  if (tripRoute && tripById(tripRoute[1])) {
     view = 'trip';
-    selectedId = hash.slice(5);
+    selectedId = tripRoute[1];
+    budgetOpen = Boolean(tripRoute[2]);
   } else if (['trips', 'bookings', 'documents'].includes(hash)) {
     view = hash;
   } else {
@@ -111,17 +125,21 @@ function render() {
     </button>`).join('');
 
   const pageTitle = { trips: 'My trips', bookings: 'All bookings', documents: 'Documents' };
+  const tripCrumb = trip && (budgetOpen
+    ? `<button class="crumb-link budget-crumb" type="button" data-action="open-trip" data-id="${escape(trip.id)}">${escape(trip.title)}</button>${icon('chevron')}<span>Budget</span>`
+    : `<span>${escape(trip.title)}</span>`);
   document.querySelector('#crumb').innerHTML = trip
-    ? `<button class="crumb-link" type="button" data-view="trips">My trips</button>${icon('chevron')}<span>${escape(trip.title)}</span>`
+    ? `<button class="crumb-link" type="button" data-view="trips">My trips</button>${icon('chevron')}${tripCrumb}`
     : `<span>${pageTitle[view]}</span>`;
-  document.title = `${trip?.title ?? pageTitle[view]} — Wayfarer`;
+  document.title = `${budgetOpen ? 'Budget · ' : ''}${trip?.title ?? pageTitle[view]} — Wayfarer`;
   const top = document.querySelector('#top-action');
   const addTrip = view === 'trips' || !trips.length;
-  top.dataset.action = addTrip ? 'new-trip' : 'new-booking';
-  top.innerHTML = icon('plus') + `<span>${addTrip ? 'New trip' : 'Add booking'}</span>`;
+  top.dataset.action = budgetOpen ? 'new-expense' : addTrip ? 'new-trip' : 'new-booking';
+  top.innerHTML = icon('plus') + `<span>${budgetOpen ? 'Add expense' : addTrip ? 'New trip' : 'Add booking'}</span>`;
 
   if (trip) {
-    main.innerHTML = tripHtml(trip);
+    main.innerHTML = budgetOpen ? budgetPage(trip) : tripHtml(trip);
+    if (budgetOpen) ensureSandboxPreview(trip);
     const canvas = main.querySelector('.map-canvas');
     if (canvas) drawLocationIllustration(canvas);
   } else if (view === 'trips') {
@@ -152,6 +170,7 @@ function tripHtml(trip) {
       ${stat('plane', 'train', items.length - lodging.length, 'Transport')}
       ${stat('home', 'stay', lodging.length, 'Stays')}
     </div>
+    ${budgetCard(trip)}
     <div class="overview-grid">
       <section aria-labelledby="itinerary-title">
         <div class="section-head">
@@ -177,6 +196,241 @@ function stat(name, shade, count, label) {
   return `<div class="stat">${tile(name, shade)}<div><p class="stat-value">${count}</p><p class="stat-label">${label}</p></div></div>`;
 }
 
+function money(amount, currency) {
+  return new Intl.NumberFormat('en-IE', {
+    style: 'currency', currency, minimumFractionDigits: amount % 100 ? 2 : 0, maximumFractionDigits: 2,
+  }).format(amount / 100);
+}
+
+function parseAmount(value) {
+  const [whole, fraction = ''] = value.split(/[.,]/);
+  if (!/^\d{1,9}(?:[.,]\d{1,2})?$/.test(value)) return null;
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+}
+
+function expenseEntries(trip) {
+  const imported = (bank.expenses ?? []).filter(expense => expense.tripId === trip.id);
+  const paidBookings = new Set((bank.expenses ?? []).map(expense => expense.bookingId).filter(Boolean));
+  const linked = bookings.filter(booking => booking.tripId === trip.id && booking.payment && !paidBookings.has(booking.id)).map(booking => ({
+    ...booking.payment, id: booking.id, title: booking.title, booking: true,
+    category: booking.type === 'stay' ? 'Stay' : 'Transport',
+    date: booking.booked || booking.payment.date,
+  }));
+  return [...expenses.filter(expense => expense.tripId === trip.id), ...linked, ...imported.map(entry => ({ ...entry, imported: true }))]
+    .sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
+}
+
+function budgetCurrency(trip) {
+  return trip?.budget?.currency ?? (trip && expenseEntries(trip)[0]?.currency) ?? 'EUR';
+}
+
+function budgetCard(trip) {
+  const currency = budgetCurrency(trip);
+  const totals = new Map();
+  for (const entry of expenseEntries(trip)) {
+    totals.set(entry.currency, (totals.get(entry.currency) ?? 0) + entry.amount);
+  }
+  const spent = totals.get(currency) ?? 0;
+  totals.delete(currency);
+  const other = [...totals].map(([code, amount]) => money(amount, code)).join(' + ');
+  const limit = trip.budget?.amount ?? 0;
+  const left = limit - spent;
+  const balance = !limit ? (spent ? `${money(spent, currency)} spent` : 'Track what you spend')
+    : `${money(Math.abs(left), currency)} ${left < 0 ? 'over' : 'left of'} ${money(limit, currency)}`;
+  const summary = escape(balance);
+  const showSummary = budgetOpen ? `<div class="budget-summary">${summary}</div>`
+    : `<button class="budget-summary budget-link" type="button" data-action="open-budget">${summary}${icon('chevron')}</button>`;
+  return `<section class="budget-card ${left < 0 && limit ? 'over-budget' : ''}" aria-label="Trip budget">
+    ${tile('wallet', 'budget-tile')}
+    <div class="budget-copy">
+      <p class="budget-label">${budgetOpen ? 'Trip budget' : 'Budget'}</p>
+      ${showSummary}
+      ${other ? `<p class="budget-note">Also spent ${escape(other)} in other currencies</p>` : ''}
+    </div>
+    ${limit && budgetOpen ? `<div class="budget-meter">
+      <progress max="${limit}" value="${Math.min(spent, limit)}" aria-label="Budget used"></progress>
+      <p class="budget-note">${money(spent, currency)} spent</p>
+    </div>` : ''}
+    ${budgetOpen || !limit ? `<button class="button secondary" type="button" data-action="set-budget">${limit ? 'Edit budget' : 'Set budget'}</button>` : ''}
+  </section>`;
+}
+
+function budgetPage(trip) {
+  const entries = expenseEntries(trip);
+  return `<div class="page-heading budget-heading"><h1>Budget</h1>
+    <p><button class="text-button" type="button" data-action="open-trip" data-id="${escape(trip.id)}">${escape(trip.title)}</button></p>
+  </div>
+  ${budgetCard(trip)}
+  ${bankPanel(trip)}
+  <section class="expense-section" aria-labelledby="expense-title">
+    <div class="section-head"><h2 id="expense-title">Expenses <span class="count">${entries.length}</span></h2></div>
+    ${entries.length ? `<ul class="panel expense-list">${entries.map(entry => `
+      <li class="expense-row">
+        ${tile(entry.booking ? 'ticket' : 'wallet', entry.booking ? 'plane' : 'budget-tile')}
+        <div class="expense-details">
+          <strong>${escape(entry.title)}</strong>
+          <p>${escape([shortWithYear(entry.date), entry.category, entry.sandbox ? 'Sandbox import' : entry.imported ? 'Bank import' : '', entry.booking || entry.bookingId ? 'Linked booking' : ''].filter(Boolean).join(' · '))}</p>
+        </div>
+        <strong class="expense-amount">${money(entry.amount, entry.currency)}</strong>
+        ${entry.imported ? `<button class="icon-button" type="button" aria-label="Exclude bank expense" title="Exclude bank expense" data-action="exclude-bank" data-id="${escape(entry.id)}">${icon('close')}</button>`
+          : entry.booking ? `<button class="icon-button" type="button" aria-label="Edit linked booking" title="Edit linked booking" data-action="edit-booking" data-id="${escape(entry.id)}">${icon('edit')}</button>`
+          : actionMenu('expense', entry.id)}
+      </li>`).join('')}</ul>`
+      : emptyState('wallet', 'No expenses yet', 'Add an expense or enter an amount paid on a booking.')}
+  </section>
+  ${canPreviewSandbox() ? `<div id="sandbox-panel">${sandboxPanel()}</div>` : ''}`;
+}
+
+function canPreviewSandbox() {
+  return bank.unlocked && bank.environment === 'SANDBOX' && !bank.expired && bank.accounts?.length > 0;
+}
+
+function sandboxPanel() {
+  const selectable = sandbox.rows.some(row => !row.imported && !row.excluded);
+  return `<section class="panel sandbox-panel" aria-labelledby="sandbox-title">
+    <div class="section-head"><h2 id="sandbox-title">Sandbox charges</h2>
+      ${sandbox.key ? '<button class="text-button" type="button" data-action="refresh-sandbox">Refresh</button>' : ''}
+    </div>
+    <p class="sandbox-caption">Select test charges to add them to this trip’s expenses and update the budget.</p>
+    ${selectField('Sandbox account', 'preview-account',
+      [['', 'Choose an account'], ...bank.accounts.map(account => [account.key, account.label])], sandbox.key)}
+    ${sandbox.loading ? '<p class="sandbox-caption" role="status">Loading sandbox charges…</p>'
+      : sandbox.error ? `<p class="form-error" role="alert">${escape(sandbox.error)}</p>`
+      : sandbox.key && !sandbox.rows.length ? '<p class="sandbox-caption">No eligible charges found. Add settled test charges to the selected account in Enable Banking, then refresh.</p>'
+      : sandbox.rows.length ? `<form id="sandbox-import">
+        <ul class="sandbox-list">${sandbox.rows.map(row => `<li><label class="sandbox-row">
+          <input type="checkbox" name="charge" value="${escape(row.id)}" ${row.imported || row.excluded ? 'disabled' : ''}>
+          <span><strong>${escape(row.title)}</strong><small>${shortWithYear(row.date)}${row.imported ? ' · Already added' : row.excluded ? ' · Excluded' : ''}</small></span>
+          <strong class="expense-amount">${money(row.amount, row.currency)}</strong>
+        </label></li>`).join('')}</ul>
+        ${selectable ? '<button class="button primary" type="submit">Add selected expenses</button>' : ''}
+        <p class="form-error" role="alert" hidden></p>
+      </form>` : ''}
+  </section>`;
+}
+
+function renderSandboxPanel() {
+  const panel = document.querySelector('#sandbox-panel');
+  if (panel && canPreviewSandbox()) panel.innerHTML = sandboxPanel();
+}
+
+function ensureSandboxPreview(trip) {
+  if (!canPreviewSandbox()) return;
+  if (bank.accounts.some(account => account.key === sandbox.key)) return;
+  const rule = bank.rules?.find(item => item.tripId === trip.id);
+  const key = bank.accounts.find(account => account.key === rule?.accountKey)?.key
+    ?? (bank.accounts.length === 1 ? bank.accounts[0].key : '');
+  if (key) void loadSandboxPreview(key);
+}
+
+async function loadSandboxPreview(key, refresh = false) {
+  const current = { key, rows: [], loading: Boolean(key), error: '' };
+  sandbox = current;
+  renderSandboxPanel();
+  if (!key) return;
+  try {
+    current.rows = await bankRequest('sandbox-preview', { accountKey: key, refresh });
+  } catch (error) {
+    current.error = error.message;
+  } finally {
+    current.loading = false;
+    if (sandbox === current) renderSandboxPanel();
+  }
+}
+
+function bankPanel(trip) {
+  const rules = bank.rules?.find(rule => rule.tripId === trip.id);
+  let description = 'Import matching bank charges with Enable Banking.';
+  let actions = '';
+  if (!localBankApp) {
+    description = 'Bank sync runs in the local server version of Wayfarer.';
+    actions = '<a class="button secondary" href="http://127.0.0.1:8787/">Open server version</a>';
+  } else if (!bank.configured) {
+    description = 'Set up Enable Banking on the local server to connect an account.';
+  } else if (!bank.unlocked) {
+    actions = '<button class="button secondary" type="button" data-action="unlock-bank">Unlock bank sync</button>';
+  } else if (!bank.bank || bank.expired) {
+    if (bank.expired) description = 'Bank consent expired. Reconnect to resume importing.';
+    actions = `<button class="button secondary" type="button" data-action="connect-bank">${bank.expired ? 'Reconnect' : 'Connect bank'}</button>`;
+  } else {
+    const bankName = bank.environment === 'SANDBOX' ? `${bank.bank} · Sandbox` : bank.bank;
+    description = rules ? `${bankName} · ${shortDate(rules.from)} – ${shortDate(rules.to)}` : `${bankName} · Choose which charges to add to this trip.`;
+    actions = `<button class="button secondary" type="button" data-action="bank-rules">${rules ? 'Edit import rules' : 'Set import rules'}</button>
+      ${rules ? '<button class="button secondary" type="button" data-action="sync-bank">Check sync</button>' : ''}
+      <button class="text-button" type="button" data-action="disconnect-bank">Disconnect</button>`;
+  }
+  return `<section class="panel bank-panel" aria-label="Bank sync">
+    <div><h2>Bank sync</h2><p>${escape(description)}</p>
+      ${rules && bank.lastSync ? `<small>Last synced ${escape(new Date(bank.lastSync).toLocaleString())}</small>` : ''}
+      ${bank.message ? `<p class="form-error">${escape(bank.message)}</p>` : ''}
+    </div><div class="bank-actions">${actions}</div>
+  </section>`;
+}
+
+async function bankRequest(action, data) {
+  const response = await fetch('/api/bank/' + action, data === undefined ? { cache: 'no-store' } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Bank sync is unavailable.');
+  return result;
+}
+
+async function refreshBank(rerender = false) {
+  if (!localBankApp) return;
+  try {
+    const status = await bankRequest('status');
+    const changed = JSON.stringify(status) !== JSON.stringify(bank);
+    bank = status;
+    if (changed && rerender && activeTrip() && !dialog.open && !busy) render();
+  } catch {
+    // Keep the latest imported totals visible during a temporary outage.
+  }
+}
+
+function bankForm(kind, title, content, submit, id = '') {
+  showDialog(title, `<form id="bank-form" data-kind="${kind}" data-id="${escape(id)}">
+    <div class="dialog-body">${content}<p class="form-error" role="alert" hidden></p></div>${formFooter(submit)}
+  </form>`);
+}
+
+function showBankConnect() {
+  const isSandbox = bank.environment === 'SANDBOX';
+  bankForm('banks', 'Connect a bank',
+    field(isSandbox ? 'Bank country code (optional)' : 'Bank country code', 'country', isSandbox ? '' : 'RO',
+      { required: !isSandbox, focus: true, maxLength: 2, placeholder: isSandbox ? 'All sandbox countries' : 'RO' }),
+    'Find banks');
+}
+
+function bankBookingRules(tripId) {
+  return bookings.filter(booking => booking.tripId === tripId && booking.reference).map(booking => ({
+    id: booking.id, title: booking.title, reference: booking.reference, category: booking.type === 'stay' ? 'Stay' : 'Transport',
+  }));
+}
+
+function bankRulesForm(trip) {
+  const rules = bank.rules?.find(rule => rule.tripId === trip.id);
+  bankForm('rules', 'Trip import rules', `
+    ${selectField('Bank account', 'accountKey', [['', 'Choose an account'], ...bank.accounts.map(account => [account.key, account.label])], rules?.accountKey ?? (bank.accounts.length === 1 ? bank.accounts[0].key : ''))}
+    <div class="form-grid">
+      ${field('Import from', 'from', rules?.from ?? trip.start, { type: 'date', required: true })}
+      ${field('Import through', 'to', rules?.to ?? trip.end, { type: 'date', required: true })}
+    </div>
+    <label class="field">Approved merchant names (one per line)
+      <textarea name="merchants" maxlength="7600" placeholder="Exact merchant name shown by your bank">${escape(rules?.merchants.join('\n'))}</textarea>
+    </label>
+    <p class="field-hint">Only settled charges matching an approved merchant or a booking reference are imported. Include earlier dates to pick up prepaid bookings.</p>
+  `, 'Save import rules', trip.id);
+}
+
+async function syncBookingRules(tripIds) {
+  for (const tripId of new Set(tripIds.filter(Boolean))) {
+    const rules = bank.rules?.find(rule => rule.tripId === tripId);
+    if (!rules || !bank.bank || bank.expired) continue;
+    try { bank = await bankRequest('rules', { ...rules, bookings: bankBookingRules(tripId) }); }
+    catch { notify('Booking saved. Reopen trip import rules to update bank matching.'); }
+  }
+}
 function filters() {
   return `<div class="filters" role="group" aria-label="Booking type">${[
     ['all', 'All'], ['transport', 'Transport'], ['stay', 'Stays'],
@@ -185,7 +439,7 @@ function filters() {
 
 function actionMenu(kind, id, extra = '') {
   return `<details class="menu ${extra}">
-    <summary class="icon-button" aria-label="${kind === 'trip' ? 'Trip' : 'Booking'} options">${icon('dots')}</summary>
+    <summary class="icon-button" aria-label="${kind[0].toUpperCase() + kind.slice(1)} options">${icon('dots')}</summary>
     <div class="menu-items">
       <button type="button" data-action="edit-${kind}" data-id="${escape(id)}">${icon('edit')} Edit ${kind}</button>
       <button class="destructive" type="button" data-action="delete-${kind}" data-id="${escape(id)}">${icon('trash')} Delete ${kind}</button>
@@ -257,7 +511,9 @@ function stayLocation(booking) {
 }
 
 function tripsHtml() {
-  return `<div class="page-heading"><h1>My trips</h1><p>Choose a trip to see its itinerary, stays, and tickets.</p></div>
+  return `<div class="page-heading trip-heading"><div><h1>My trips</h1><p>Choose a trip to see its itinerary, stays, and tickets.</p></div>
+    <div class="bank-actions"><button class="button secondary" type="button" data-action="export-wallet">${icon('download')} Export wallet</button>
+      <label class="button secondary backup-picker">${icon('upload')} Import wallet<input type="file" id="wallet-picker" accept=".json,application/json"></label></div></div>
     <div class="trip-grid">
       ${trips.map(trip => `<button class="trip-card" type="button" data-action="open-trip" data-id="${escape(trip.id)}">
         <span class="trip-card-cover ${trip.sample ? 'sample' : ''}">${trip.sample ? '' : icon('luggage')}</span>
@@ -268,6 +524,52 @@ function tripsHtml() {
       </button>`).join('')}
       <button class="trip-card new" type="button" data-action="new-trip">${tile('plus')} New trip</button>
     </div>`;
+}
+
+async function exportWallet() {
+  const { trips, bookings, expenses } = await readWallet(db);
+  const copied = await Promise.all(bookings.map(async booking => ({
+    ...booking,
+    files: await Promise.all(booking.files.map(async ({ blob, ...file }) => ({
+      ...file, data: blob ? await encodeAttachment(blob) : undefined,
+    }))),
+  })));
+  downloadFile({ name: 'wayfarer-wallet.json', blob: new Blob([JSON.stringify({ version: 1, trips, bookings: copied, expenses })], { type: 'application/json' }) });
+}
+
+function encodeAttachment(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function decodeWallet(raw) {
+  const wallet = JSON.parse(raw);
+  const id = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(value);
+  const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(localDate(value).valueOf());
+  const text = value => typeof value === 'string';
+  const payment = value => Number.isSafeInteger(value?.amount) && value.amount >= 0 && currencies.includes(value.currency);
+  const valid = wallet?.version === 1 && ['trips', 'bookings', 'expenses'].every(name => Array.isArray(wallet[name]));
+  if (!valid) throw new Error('Invalid wallet backup.');
+  const tripIds = new Set(wallet.trips.map(trip => trip?.id));
+  if (wallet.trips.some(trip => !id(trip?.id) || !text(trip.title) || !date(trip.start) || !date(trip.end) || (trip.budget && !payment(trip.budget)))
+    || wallet.expenses.some(entry => !id(entry?.id) || !tripIds.has(entry.tripId) || !text(entry.title) || !date(entry.date) || !payment(entry))
+    || wallet.bookings.some(entry => !id(entry?.id) || !tripIds.has(entry.tripId) || !Object.hasOwn(types, entry.type)
+      || !text(entry.title) || !date(entry.start) || (entry.type === 'stay' && !date(entry.end))
+      || (entry.payment && (!payment(entry.payment) || !date(entry.payment.date))) || !Array.isArray(entry.files))) throw new Error('Invalid wallet backup.');
+  for (const booking of wallet.bookings) {
+    booking.files = booking.files.map(file => {
+      if (!text(file?.name) || !text(file.id) || !text(file.type)) throw new Error('Invalid wallet attachment.');
+      if (['sample-flight.pdf', 'sample-stay.pdf', 'sample-train.pdf'].includes(file.path)) return { id: file.id, name: file.name, type: 'application/pdf', path: file.path };
+      if (!text(file.data)) throw new Error('Invalid wallet attachment.');
+      const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
+      return { id: file.id, name: file.name, type: file.type, blob: new Blob([bytes], { type: file.type }) };
+    });
+  }
+  return wallet;
 }
 
 function listPageHtml() {
@@ -334,16 +636,16 @@ function formFooter(label) {
 }
 
 function field(label, name, value, options = {}) {
-  const { type = 'text', required = false, focus = false, wide = false, placeholder = '', maxLength = 180 } = options;
+  const { type = 'text', required = false, focus = false, wide = false, placeholder = '', maxLength = 180, inputMode = '' } = options;
   return `<label class="field ${wide ? 'wide' : ''}">${label}
     <input type="${type}" name="${name}" value="${escape(value)}" placeholder="${escape(placeholder)}" ${required ? 'required' : ''} ${focus ? 'data-focus' : ''}
-      ${type === 'text' ? `maxlength="${maxLength}"` : ''} ${type === 'date' ? 'min="0001-01-01" max="9999-12-31"' : ''}>
+      ${inputMode ? `inputmode="${inputMode}"` : ''} ${type === 'text' ? `maxlength="${maxLength}"` : ''} ${type === 'date' ? 'min="0001-01-01" max="9999-12-31"' : ''}>
   </label>`;
 }
 
-function selectField(label, name, options, value) {
+function selectField(label, name, options, value, required = true) {
   return `<label class="field">${label}<span class="select-wrap">
-    <select name="${name}" required>${options.map(([opt, text]) => `<option value="${escape(opt)}" ${opt === value ? 'selected' : ''}>${escape(text)}</option>`).join('')}</select>
+    <select name="${name}" ${required ? 'required' : ''}>${options.map(([opt, text]) => `<option value="${escape(opt)}" ${opt === value ? 'selected' : ''}>${escape(text)}</option>`).join('')}</select>
     ${icon('down')}
   </span></label>`;
 }
@@ -363,17 +665,48 @@ function tripForm(trip) {
   </form>`);
 }
 
+function amountFields(label, amount, currency, required = true, focus = false) {
+  return field(label, 'amount', amount == null ? '' : amount / 100, { required, focus, inputMode: 'decimal', placeholder: '0.00', maxLength: 12 })
+    + selectField('Currency', 'currency', currencies.map(code => [code, code]), currency);
+}
+
+function budgetForm(trip) {
+  showDialog(trip.budget ? 'Edit budget' : 'Set budget', `<form id="budget-form" data-id="${escape(trip.id)}">
+    <div class="dialog-body">
+      <div class="form-grid">${amountFields('Budget amount', trip.budget?.amount, budgetCurrency(trip), true, true)}</div>
+      <p class="form-error" role="alert" hidden></p>
+    </div>
+    ${formFooter('Save budget')}
+  </form>`);
+}
+
+function expenseForm(trip, expense) {
+  showDialog(expense ? 'Edit expense' : 'Add expense', `<form id="expense-form" data-trip="${escape(trip.id)}" data-id="${escape(expense?.id)}">
+    <div class="dialog-body">
+      <div class="form-grid">
+        ${field('Expense name', 'title', expense?.title, { focus: true, required: true, wide: true, placeholder: 'Lunch' })}
+        ${amountFields('Amount', expense?.amount, expense?.currency ?? budgetCurrency(trip))}
+        ${field('Date', 'date', expense?.date ?? todayDate(), { required: true, type: 'date' })}
+        ${selectField('Category (optional)', 'category', [['', 'Choose category'], ...categories.map(category => [category, category])], expense?.category ?? '', false)}
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+    </div>
+    ${formFooter(expense ? 'Save changes' : 'Add expense')}
+  </form>`);
+}
+
 function bookingForm(booking) {
   if (!trips.length) {
     notify('Create a trip to start adding bookings.');
     tripForm();
     return;
   }
+  const trip = tripById(booking?.tripId) ?? activeTrip() ?? trips[0];
   draftFiles = [...(booking?.files ?? [])];
   showDialog(booking ? 'Edit booking' : 'Add booking', `<form id="booking-form" data-id="${escape(booking?.id)}">
     <div class="dialog-body">
       <div class="form-grid">
-        ${selectField('Trip', 'tripId', trips.map(trip => [trip.id, trip.title]), booking?.tripId ?? activeTrip()?.id ?? trips[0].id)}
+        ${selectField('Trip', 'tripId', trips.map(trip => [trip.id, trip.title]), trip.id)}
         ${selectField('Booking type', 'type', Object.entries(types).map(([key, spec]) => [key, spec.label]), booking?.type ?? 'plane')}
         ${field('Booking name', 'title', booking?.title, { focus: true, required: true, wide: true, placeholder: 'Flight to Naples' })}
         ${field('Provider or service number', 'provider', booking?.provider, { placeholder: 'Airline, train operator, or host' })}
@@ -394,6 +727,7 @@ function bookingForm(booking) {
         ${field('Date booked', 'booked', booking?.booked, { type: 'date' })}
         ${field('Check-in time', 'stayTime', booking?.type === 'stay' ? booking.time : '', { type: 'time' })}
       </div>
+      <div class="form-grid">${amountFields('Amount paid (optional)', booking?.payment?.amount, booking?.payment?.currency ?? budgetCurrency(trip), false)}</div>
       <label class="field">Notes
         <textarea name="notes" maxlength="4000" placeholder="Seat number, check-in instructions, or anything else you need">${escape(booking?.notes)}</textarea>
       </label>
@@ -442,7 +776,8 @@ function details(booking) {
       ['Arrival', [booking.arrivalDate && shortWithYear(booking.arrivalDate), booking.arrivalTime].filter(Boolean).join(' · ')],
       ['From', booking.from], ['To', booking.to],
     ];
-  items.push(['Provider', booking.provider], ['Booking reference', booking.reference], ['Trip', tripById(booking.tripId)?.title]);
+  items.push(['Provider', booking.provider], ['Booking reference', booking.reference], ['Trip', tripById(booking.tripId)?.title],
+    ['Amount paid', booking.payment && money(booking.payment.amount, booking.payment.currency)]);
   showDialog(booking.title, `<div class="dialog-body">
     <dl class="detail-list">${items.filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>
     ${stay && booking.address ? `<div><a class="button secondary" href="${mapLink(booking.address)}" target="_blank" rel="noopener noreferrer">${icon('map')} Open map</a></div>` : ''}
@@ -496,10 +831,10 @@ function downloadFile(file) {
 }
 
 function confirmRemoval(item, kind) {
-  const isTrip = kind === 'trip';
-  showDialog(isTrip ? 'Delete trip?' : 'Delete booking?', `<form id="delete-form" data-id="${escape(item.id)}" data-kind="${kind}">
+  const contents = { trip: ' and its bookings, attachments, and expenses', booking: ' and its attachments', expense: '' };
+  showDialog(`Delete ${kind}?`, `<form id="delete-form" data-id="${escape(item.id)}" data-kind="${kind}">
     <div class="dialog-body">
-      <p>Delete <strong>${escape(item.title)}</strong> and ${isTrip ? 'its bookings and attachments' : 'its attachments'} from this browser?</p>
+      <p>Delete <strong>${escape(item.title)}</strong>${contents[kind]} from this browser?</p>
       <p class="form-error" role="alert" hidden></p>
     </div>
     <div class="dialog-footer">
@@ -534,6 +869,7 @@ async function refresh() {
   const current = await readWallet(db);
   trips = current.trips.sort((a, b) => Number(a.sample) - Number(b.sample) || a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
   bookings = current.bookings;
+  expenses = current.expenses;
   if (!tripById(documentsTripId)) documentsTripId = '';
 }
 
@@ -570,17 +906,103 @@ function formValues(form) {
   return Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, String(value).trim()]));
 }
 
+async function submitBankForm(form, values) {
+  if (busy) return;
+  busy = true;
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = true;
+  const kind = form.dataset.kind;
+  const id = form.dataset.id;
+  try {
+    if (kind === 'banks') {
+      const country = values.country.toUpperCase();
+      const banks = await bankRequest('banks?country=' + encodeURIComponent(country));
+      if (!banks.length) return formError(form, 'No banks found for this country.');
+      bankForm('start', 'Connect a bank',
+        `${selectField('Bank', 'bankChoice', [['', 'Choose your bank'], ...banks.map(item => [item.country + ':' + item.name, country ? item.name : item.name + ' · ' + item.country])], '')}
+        <p class="field-hint">You’ll continue to Enable Banking to authorize read-only access.</p>`, 'Continue');
+      return;
+    }
+    if (kind === 'start') {
+      const country = values.bankChoice.slice(0, 2);
+      const name = values.bankChoice.slice(3);
+      const result = await bankRequest('start', { country, name, tripId: activeTrip().id });
+      location.assign(result.url);
+      return;
+    }
+    if (kind === 'rules') {
+      const merchants = [...new Set(values.merchants.split(/\r?\n/).map(name => name.trim()).filter(Boolean))];
+      bank = await bankRequest('rules', { tripId: id, accountKey: values.accountKey, from: values.from, to: values.to, merchants, bookings: bankBookingRules(id) });
+      notify('Trip import rules saved.', true);
+    } else {
+      bank = await bankRequest(kind, kind === 'unlock' ? { code: values.code } : id ? { id } : {});
+      if (kind === 'disconnect' || kind === 'unlock') sandbox = { key: '', rows: [], loading: false, error: '' };
+      if (kind === 'exclude') {
+        sandbox.rows = sandbox.rows.map(row => row.id === id ? { ...row, imported: false, excluded: true } : row);
+        notify('Bank expense excluded.', true);
+      }
+    }
+    dialog.close();
+    render();
+  } catch (error) {
+    formError(form, error.message);
+  } finally {
+    busy = false;
+    submit.disabled = false;
+  }
+}
+
+async function submitSandboxImport(form) {
+  const trip = activeTrip();
+  if (!trip || busy) return;
+  const ids = new FormData(form).getAll('charge');
+  if (!ids.length) return formError(form, 'Select at least one charge to add.');
+  const submit = form.querySelector('[type=submit]');
+  busy = true;
+  submit.disabled = true;
+  try {
+    bank = await bankRequest('sandbox-import', { accountKey: sandbox.key, tripId: trip.id, ids, bookings: bankBookingRules(trip.id) });
+    const imported = new Set(bank.expenses.map(row => row.id));
+    sandbox.rows = sandbox.rows.map(row => imported.has(row.id) ? { ...row, imported: true } : row);
+    render();
+    notify('Sandbox expenses added.', true);
+  } catch (error) {
+    formError(form, error.message);
+  } finally {
+    busy = false;
+    submit.disabled = false;
+  }
+}
+
 document.addEventListener('submit', async event => {
   const form = event.target;
+  if (form.id === 'sandbox-import') {
+    event.preventDefault();
+    return submitSandboxImport(form);
+  }
   if (!dialog.contains(form)) return;
   event.preventDefault();
   const values = formValues(form);
-  if (form.id === 'trip-form') {
+  if (form.id === 'bank-form') {
+    await submitBankForm(form, values);
+  } else if (form.id === 'trip-form') {
     const existing = tripById(form.dataset.id);
     if (!values.title) return formError(form, 'Enter a trip name.');
     if (values.end < values.start) return formError(form, 'The last day must be on or after the first day.');
-    const trip = { ...existing, ...values, id: existing?.id ?? crypto.randomUUID(), sample: existing?.sample ?? false };
+    const trip = { ...values, id: existing?.id ?? crypto.randomUUID(), sample: existing?.sample ?? false };
     if (await runChange(form, () => saveTrip(db, trip), existing ? 'Trip updated.' : 'Trip created.')) navigate('trip/' + trip.id);
+  } else if (form.id === 'budget-form' || form.id === 'expense-form') {
+    const amount = parseAmount(values.amount);
+    if (!amount || !currencies.includes(values.currency)) return formError(form, 'Enter an amount above zero with up to two decimal places.');
+    const cost = { amount, currency: values.currency };
+    if (form.id === 'budget-form') {
+      if (await runChange(form, () => saveBudget(db, form.dataset.id, cost), 'Budget saved.')) render();
+    } else {
+      if (!values.title) return formError(form, 'Enter an expense name.');
+      const { id, trip: tripId } = form.dataset;
+      const expense = { id: id || crypto.randomUUID(), tripId, title: values.title, date: values.date, category: values.category, ...cost };
+      if (await runChange(form, () => saveExpense(db, expense), id ? 'Expense updated.' : 'Expense added.')) render();
+    }
   } else if (form.id === 'booking-form') {
     const stay = values.type === 'stay';
     const { tripId, type, title, provider, reference, notes } = values;
@@ -589,13 +1011,21 @@ document.addEventListener('submit', async event => {
     if (!stay && values.arrivalDate && values.arrivalDate < values.transportStart) {
       return formError(form, 'Arrival date must be on or after departure.');
     }
+    const amount = parseAmount(values.amount);
+    if (values.amount && (amount === null || !currencies.includes(values.currency))) {
+      return formError(form, 'Enter an amount paid with up to two decimal places.');
+    }
+    const previous = bookingById(form.dataset.id)?.payment;
+    const previousTripId = bookingById(form.dataset.id)?.tripId;
+    const payment = amount === null ? undefined : { amount, currency: values.currency, date: previous?.date ?? todayDate() };
     const dates = stay
       ? { start: values.stayStart, end: values.end, booked: values.booked, time: values.stayTime, address: values.address }
       : { start: values.transportStart, time: values.transportTime, arrivalDate: values.arrivalDate, arrivalTime: values.arrivalTime, from: values.from, to: values.to };
     const booking = {
-      id: form.dataset.id || crypto.randomUUID(), tripId, type, title, provider, reference, notes, ...dates, files: [...draftFiles],
+      id: form.dataset.id || crypto.randomUUID(), tripId, type, title, provider, reference, notes, ...dates, payment, files: [...draftFiles],
     };
     if (await runChange(form, () => saveBooking(db, booking), form.dataset.id ? 'Booking updated.' : 'Booking added.')) {
+      await syncBookingRules([previousTripId, tripId]);
       if (view === 'trip' && selectedId !== tripId) navigate('trip/' + tripId);
       else {
         filter = 'all';
@@ -606,7 +1036,19 @@ document.addEventListener('submit', async event => {
   } else if (form.id === 'delete-form') {
     const { kind, id } = form.dataset;
     const isTrip = kind === 'trip';
-    if (await runChange(form, () => (isTrip ? deleteTrip(db, id) : deleteBooking(db, id)), isTrip ? 'Trip deleted.' : 'Booking deleted.')) {
+    const previousTripId = bookingById(id)?.tripId;
+    const remove = { trip: deleteTrip, booking: deleteBooking, expense: deleteExpense }[kind];
+    if (isTrip && bank.protectedTripIds?.includes(id) && !bank.unlocked) {
+      return formError(form, 'Unlock bank sync before deleting this trip and its imported expenses.');
+    }
+    if (await runChange(form, async () => {
+      if (isTrip && bank.unlocked && (bank.rules?.some(rule => rule.tripId === id) || bank.expenses?.some(row => row.tripId === id))) {
+        await bankRequest('remove-trip', { tripId: id });
+      }
+      await remove(db, id);
+    }, 'Deleted.')) {
+      if (isTrip) await refreshBank();
+      else if (kind === 'booking') await syncBookingRules([previousTripId]);
       if (isTrip && selectedId === id && view === 'trip') navigate('trips');
       else render();
     }
@@ -635,6 +1077,7 @@ document.addEventListener('click', event => {
   }
   const booking = bookingById(id);
   const trip = tripById(id);
+  const expense = expenses.find(item => item.id === id);
   const file = booking?.files.find(item => item.id === fileId);
   switch (action) {
     case 'skip-content':
@@ -644,8 +1087,47 @@ document.addEventListener('click', event => {
     case 'open-trip':
       navigate('trip/' + id);
       break;
+    case 'open-budget':
+      navigate('trip/' + selectedId + '/budget');
+      break;
+    case 'unlock-bank':
+      bankForm('unlock', 'Unlock bank sync', field('Local access code', 'code', '', { type: 'password', required: true, focus: true }), 'Unlock');
+      break;
+    case 'connect-bank':
+      showBankConnect();
+      break;
+    case 'bank-rules':
+      if (activeTrip()) bankRulesForm(activeTrip());
+      break;
+    case 'refresh-sandbox':
+      if (sandbox.key && !sandbox.loading) void loadSandboxPreview(sandbox.key, true);
+      break;
+    case 'sync-bank':
+      bankForm('sync', 'Check bank sync', '<p>Wayfarer checks for settled charges every six hours while the local server is running.</p>', 'Check now');
+      break;
+    case 'disconnect-bank':
+      bankForm('disconnect', 'Disconnect bank?', '<p>Wayfarer will stop checking this account. Previously imported expenses stay in your trip budgets.</p>', 'Disconnect');
+      break;
+    case 'exclude-bank':
+      bankForm('exclude', 'Exclude bank expense?', '<p>This charge will be removed from the budget and skipped in future imports.</p>', 'Exclude expense', id);
+      break;
+    case 'set-budget':
+      if (activeTrip()) budgetForm(activeTrip());
+      break;
+    case 'new-expense':
+      if (activeTrip()) expenseForm(activeTrip());
+      break;
+    case 'edit-expense':
+      if (expense) expenseForm(tripById(expense.tripId), expense);
+      break;
+    case 'delete-expense':
+      if (expense) confirmRemoval(expense, 'expense');
+      break;
     case 'new-trip':
       if (db) tripForm();
+      break;
+    case 'export-wallet':
+      exportWallet().catch(() => notify('The wallet could not be exported.'));
       break;
     case 'new-booking':
       if (db) bookingForm();
@@ -712,11 +1194,22 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', event => {
   const input = event.target;
-  if (input.id === 'documents-trip') {
+  if (input.name === 'preview-account') {
+    void loadSandboxPreview(input.value);
+  } else if (input.id === 'documents-trip') {
     documentsTripId = input.value;
     renderResults();
+  } else if (input.id === 'wallet-picker' && input.files[0]) {
+    const file = input.files[0];
+    input.value = '';
+    file.text().then(text => restoreWallet(db, decodeWallet(text))).then(refresh).then(() => {
+      render();
+      notify('Wallet imported.', true);
+    }).catch(() => notify('The file could not be imported. Choose a Wayfarer wallet export.'));
   } else if (input.form?.id === 'booking-form' && input.name === 'type') {
     syncCategory();
+  } else if (input.form?.id === 'booking-form' && input.name === 'tripId' && !input.form.elements.amount.value) {
+    input.form.elements.currency.value = budgetCurrency(tripById(input.value));
   } else if (input.id === 'file-picker') {
     for (const file of input.files) {
       draftFiles.push({ id: crypto.randomUUID(), name: file.name, type: file.type, blob: file });
@@ -752,11 +1245,21 @@ for (const element of document.querySelectorAll('[data-icon]')) element.innerHTM
 try {
   db = await openWallet();
   await refresh();
+  await refreshBank();
   if (!location.hash) {
     const initial = trips.find(trip => !trip.sample) ?? trips[0];
     history.replaceState(null, '', initial ? '#trip/' + initial.id : '#trips');
   }
   updateRoute();
+  if (localBankApp) {
+    setInterval(() => refreshBank(true), 30000);
+    const result = new URL(location.href).searchParams.get('bank');
+    if (result) {
+      const messages = { connected: bank.environment === 'SANDBOX' ? 'Sandbox connected. Select charges to add to your trip.' : 'Bank connected. Set import rules for this trip.', cancelled: 'Bank connection cancelled.', failed: 'Bank connection could not be completed.' };
+      if (messages[result]) notify(messages[result], result === 'connected');
+      history.replaceState(null, '', location.pathname + location.hash);
+    }
+  }
   window.addEventListener('hashchange', () => {
     updateRoute();
     window.scrollTo(0, 0);

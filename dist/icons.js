@@ -30,6 +30,7 @@ const paths = {
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   paperclip: '<path d="m9 12 5-5a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l8-8"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+  wallet: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M5 6V5l12-2v3m4 5h-5a2 2 0 0 0 0 4h5m-4-2h.01"/>',
 };
 
 export function icon(name, className = '') {

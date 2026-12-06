@@ -308,3 +308,71 @@ textarea { min-height: 67px; resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; }
 }
+
+.budget-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 73px;
+  margin-top: 15px;
+  padding: 12px 16px;
+  background: #f9fbff;
+  border: 1px solid #dce6f8;
+  border-radius: 13px;
+}
+.budget-tile { background: #e5efff; color: #2956be; }
+.budget-copy { flex: 1; min-width: 0; }
+.budget-label { color: #526584; font-size: .79rem; font-weight: 650; }
+.budget-summary { font-size: 1.05rem; font-weight: 750; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.budget-link { display: flex; align-items: center; gap: 4px; background: none; padding: 0; border: 0; text-align: left; }
+.budget-link:hover { color: var(--blue-dark); text-decoration: underline; }
+.budget-link .icon { width: 15px; height: 15px; color: #4866a2; }
+.budget-card .button { min-height: 36px; flex: none; }
+.budget-note { color: var(--muted); font-size: .825rem; margin-top: 3px; }
+.budget-heading .text-button { padding: 0; }
+.budget-crumb { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; }
+.budget-meter { width: min(23vw, 260px); }
+.budget-meter progress { display: block; width: 100%; height: 8px; overflow: hidden; border: 0; border-radius: 10px; background: #e1e9fa; color: var(--blue); }
+.budget-meter progress::-webkit-progress-bar { background: #e1e9fa; }
+.budget-meter progress::-webkit-progress-value { background: var(--blue); border-radius: 10px; }
+.budget-meter progress::-moz-progress-bar { background: var(--blue); border-radius: 10px; }
+.over-budget .budget-summary { color: #a5253b; }
+.over-budget progress::-webkit-progress-value { background: #bd4560; }
+.over-budget progress::-moz-progress-bar { background: #bd4560; }
+.expense-section { margin-top: 27px; }
+.expense-list { list-style: none; margin: 0; padding-block: 4px; }
+.expense-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 11px; padding: 11px 0; }
+.expense-row + .expense-row { border-top: 1px solid var(--border); }
+.expense-details { overflow-wrap: anywhere; }
+.expense-details p { color: var(--muted); font-size: .82rem; }
+.expense-amount { white-space: nowrap; font-size: .94rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) {
+  .budget-card { gap: 8px; padding: 11px 10px; flex-wrap: wrap; }
+  .budget-card .tile { width: 34px; height: 34px; }
+  .budget-card .button { padding-inline: 8px; }
+  .budget-summary { font-size: .95rem; }
+  .budget-meter { order: 1; width: 100%; padding-inline: 42px 10px; }
+  .expense-row { gap: 7px; }
+  .expense-row .tile { width: 32px; height: 32px; }
+  .expense-amount { font-size: .85rem; }
+}
+
+.bank-panel { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.bank-panel p, .bank-panel small { color: var(--muted); font-size: .85rem; margin-top: 3px; }
+.bank-panel .form-error { color: #a5253b; }
+.bank-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bank-actions .button { min-height: 36px; }
+.trip-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.backup-picker { position: relative; cursor: pointer; }
+.backup-picker input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.backup-picker:focus-within { outline: 3px solid #70a5ff; outline-offset: 3px; }
+.sandbox-panel { margin-top: 20px; }
+.sandbox-panel .field { max-width: 24rem; margin-block: 12px; }
+.sandbox-caption { color: var(--muted); font-size: .875rem; }
+.sandbox-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.sandbox-list li + li { border-top: 1px solid var(--border); }
+.sandbox-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; }
+.sandbox-row input { width: 18px; min-height: 18px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.sandbox-row span { min-width: 0; overflow-wrap: anywhere; }
+.sandbox-row small { display: block; color: var(--muted); font-size: .82rem; }
+.sandbox-panel .form-error { margin-top: 8px; }

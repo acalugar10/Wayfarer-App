@@ -1,0 +1,3 @@
+.banking-data/
+banking.local.env
+*.pem

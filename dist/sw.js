@@ -1,4 +1,4 @@
-const cacheName = 'wayfarer-shell-v1';
+const cacheName = 'wayfarer-shell-v4';
 const shell = [
   './index.html', './styles.css', './app.js', './icons.js', './storage.js', './location-art.js',
   './assets/mark.png', './assets/amalfi.jpg',
@@ -17,7 +17,8 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(async () => (await caches.match(new URL('./index.html', self.location.href))) ?? Response.error()));
     return;

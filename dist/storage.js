@@ -3,6 +3,7 @@ const name = 'wayfarer-v1';
 const sampleTrip = {
   id: 'example-amalfi', title: 'Amalfi Coast Escape', location: 'Amalfi Coast, Italy',
   start: '2027-06-12', end: '2027-06-19', sample: true,
+  budget: { amount: 60000, currency: 'EUR' },
 };
 
 const exampleFile = (name, path) => ({ id: path, name, type: 'application/pdf', path });
@@ -13,6 +14,7 @@ const sampleBookings = [
     provider: 'ITA Airways · AZ 1267', from: 'Rome Fiumicino (FCO)', to: 'Naples (NAP)',
     start: '2027-06-12', time: '10:15', arrivalTime: '11:10', reference: 'WF6V2K',
     notes: 'Example booking for the sample trip.',
+    payment: { amount: 8600, currency: 'EUR', date: '2026-11-18' },
     files: [exampleFile('Flight confirmation.pdf', 'sample-flight.pdf')],
   },
   {
@@ -20,6 +22,7 @@ const sampleBookings = [
     provider: 'Apartment · Positano', address: 'Via Cristoforo Colombo, Positano, Italy',
     start: '2027-06-12', end: '2027-06-16', booked: '2026-11-18', time: '15:00',
     reference: 'WF-2084', notes: 'Example booking for the sample trip.',
+    payment: { amount: 12000, currency: 'EUR', date: '2026-11-18' },
     files: [exampleFile('Stay confirmation.pdf', 'sample-stay.pdf')],
   },
   {
@@ -40,14 +43,19 @@ const sampleBookings = [
 
 export function openWallet() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 1);
-    request.onupgradeneeded = () => {
+    const request = indexedDB.open(name, 2);
+    request.onupgradeneeded = event => {
       const db = request.result;
-      const trips = db.createObjectStore('trips', { keyPath: 'id' });
-      const bookings = db.createObjectStore('bookings', { keyPath: 'id' });
-      bookings.createIndex('byTrip', 'tripId');
-      trips.add(sampleTrip);
-      for (const booking of sampleBookings) bookings.add(booking);
+      const expenses = db.createObjectStore('expenses', { keyPath: 'id' });
+      expenses.createIndex('byTrip', 'tripId');
+      if (event.oldVersion === 0) {
+        const trips = db.createObjectStore('trips', { keyPath: 'id' });
+        const bookings = db.createObjectStore('bookings', { keyPath: 'id' });
+        bookings.createIndex('byTrip', 'tripId');
+        trips.add(sampleTrip);
+        for (const booking of sampleBookings) bookings.add(booking);
+        expenses.add({ id: 'example-lunch', tripId: sampleTrip.id, title: 'Lunch', amount: 1400, currency: 'EUR', category: 'Food', date: '2027-06-12' });
+      }
     };
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('The wallet is open in another tab.'));
@@ -61,26 +69,68 @@ export function openWallet() {
 
 export function readWallet(db) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['trips', 'bookings'], 'readonly');
+    const tx = db.transaction(['trips', 'bookings', 'expenses'], 'readonly');
     const trips = tx.objectStore('trips').getAll();
     const bookings = tx.objectStore('bookings').getAll();
-    tx.oncomplete = () => resolve({ trips: trips.result, bookings: bookings.result });
+    const expenses = tx.objectStore('expenses').getAll();
+    tx.oncomplete = () => resolve({ trips: trips.result, bookings: bookings.result, expenses: expenses.result });
     tx.onabort = () => reject(tx.error);
   });
 }
 
-export function saveTrip(db, trip) {
-  return change(db, ['trips'], tx => tx.objectStore('trips').put(trip));
+export function restoreWallet(db, wallet) {
+  return change(db, ['trips', 'bookings', 'expenses'], tx => {
+    for (const name of ['trips', 'bookings', 'expenses']) {
+      const store = tx.objectStore(name);
+      for (const record of wallet[name]) {
+        const existing = store.get(record.id);
+        existing.onsuccess = () => {
+          if (!existing.result || record.id.startsWith('example-')) store.put(record);
+        };
+      }
+    }
+  });
 }
 
-export function saveBooking(db, booking) {
-  return change(db, ['trips', 'bookings'], tx => {
-    const parent = tx.objectStore('trips').get(booking.tripId);
-    parent.onsuccess = () => {
-      if (parent.result) tx.objectStore('bookings').put(booking);
+export function saveTrip(db, trip) {
+  return change(db, ['trips'], tx => {
+    const trips = tx.objectStore('trips');
+    const latest = trips.get(trip.id);
+    latest.onsuccess = () => trips.put({ ...latest.result, ...trip });
+  });
+}
+
+export function saveBudget(db, tripId, budget) {
+  return change(db, ['trips'], tx => {
+    const trips = tx.objectStore('trips');
+    const latest = trips.get(tripId);
+    latest.onsuccess = () => {
+      if (latest.result) trips.put({ ...latest.result, budget });
       else tx.abort();
     };
   });
+}
+
+function saveTripRecord(db, store, record) {
+  return change(db, ['trips', store], tx => {
+    const parent = tx.objectStore('trips').get(record.tripId);
+    parent.onsuccess = () => {
+      if (parent.result) tx.objectStore(store).put(record);
+      else tx.abort();
+    };
+  });
+}
+
+export function saveBooking(db, booking) {
+  return saveTripRecord(db, 'bookings', booking);
+}
+
+export function saveExpense(db, expense) {
+  return saveTripRecord(db, 'expenses', expense);
+}
+
+export function deleteExpense(db, id) {
+  return change(db, ['expenses'], tx => tx.objectStore('expenses').delete(id));
 }
 
 export function deleteBooking(db, id) {
@@ -88,16 +138,18 @@ export function deleteBooking(db, id) {
 }
 
 export function deleteTrip(db, id) {
-  return change(db, ['trips', 'bookings'], tx => {
+  return change(db, ['trips', 'bookings', 'expenses'], tx => {
     tx.objectStore('trips').delete(id);
-    const bookings = tx.objectStore('bookings');
-    const cursor = bookings.index('byTrip').openKeyCursor(IDBKeyRange.only(id));
-    cursor.onsuccess = () => {
-      const entry = cursor.result;
-      if (!entry) return;
-      bookings.delete(entry.primaryKey);
-      entry.continue();
-    };
+    for (const name of ['bookings', 'expenses']) {
+      const store = tx.objectStore(name);
+      const cursor = store.index('byTrip').openKeyCursor(IDBKeyRange.only(id));
+      cursor.onsuccess = () => {
+        const entry = cursor.result;
+        if (!entry) return;
+        store.delete(entry.primaryKey);
+        entry.continue();
+      };
+    }
   });
 }
 
