@@ -1,6 +1,6 @@
-const cacheName = 'wayfarer-shell-v4';
+const cacheName = 'wayfarer-shell-v6';
 const shell = [
-  './index.html', './styles.css', './app.js', './icons.js', './storage.js', './location-art.js',
+  './index.html', './styles.css', './app.js', './booking-import.js', './icons.js', './storage.js', './location-art.js',
   './assets/mark.png', './assets/amalfi.jpg',
   './assets/sample-flight.pdf', './assets/sample-stay.pdf', './assets/sample-train.pdf',
 ];

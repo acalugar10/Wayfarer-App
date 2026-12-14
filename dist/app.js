@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { copyVisibleBooking, parseBookingConfirmation, parseBookingLink } from './booking-import.js';
 import { drawLocationIllustration } from './location-art.js';
 import { openWallet, readWallet, restoreWallet, saveTrip, saveBudget, saveBooking, saveExpense, deleteBooking, deleteExpense, deleteTrip } from './storage.js';
 
@@ -695,7 +696,58 @@ function expenseForm(trip, expense) {
   </form>`);
 }
 
-function bookingForm(booking) {
+function bookingImportForm() {
+  const bookmark = 'javascript:' + encodeURIComponent('(' + copyVisibleBooking.toString() + ')()');
+  showDialog('Import from Booking.com', `<form id="booking-import-form">
+    <div class="dialog-body">
+      <p class="muted">Use a reservation link, paste your stay confirmation, or choose a confirmation file.</p>
+      ${field('Booking.com reservation link', 'reservationLink', '', { type: 'url', focus: true, placeholder: 'https://www.booking.com/…' })}
+      <details>
+        <summary>Read details from the reservation page</summary>
+        <p class="field-hint">Drag the bookmark to your browser’s bookmarks bar. Open your reservation, sign in if prompted, then click the bookmark. Paste the copied details below.</p>
+        <div class="bank-actions">
+          <a class="button secondary" href="${escape(bookmark)}">Copy stay for Wayfarer</a>
+          <button type="button" class="button secondary" data-action="open-reservation">Open reservation</button>
+        </div>
+      </details>
+      <label class="field">Confirmation text
+        <textarea name="confirmation" maxlength="250000" rows="6" placeholder="Paste your Booking.com confirmation"></textarea>
+      </label>
+      <label class="field">Confirmation file (.eml, .ics, or .txt)
+        <input type="file" name="confirmationFile" accept=".eml,.ics,.txt,message/rfc822,text/calendar,text/plain">
+      </label>
+      <p class="form-error" role="alert" hidden></p>
+    </div>
+    ${formFooter('Review booking')}
+  </form>`);
+}
+
+async function reviewBookingImport(form) {
+  if (busy) return;
+  const file = form.elements.confirmationFile.files[0];
+  if (file && file.size > 2 * 1024 * 1024) return formError(form, 'Choose a confirmation file smaller than 2 MB.');
+  const submit = form.querySelector('[type=submit]');
+  busy = true;
+  submit.disabled = true;
+  try {
+    const url = form.elements.reservationLink.value.trim();
+    const { reference, start, end } = url ? parseBookingLink(url) : {};
+    const text = file ? await file.text() : form.elements.confirmation.value;
+    if (!text.trim() && !reference && !start && !end) {
+      return formError(form, url ? 'Open the reservation to copy its details, or choose a confirmation file.' : 'Enter a reservation link, paste a confirmation, or choose a file.');
+    }
+    const details = text.trim() ? parseBookingConfirmation(text, file?.name) : {};
+    bookingForm({ ...details, type: 'stay', provider: 'Booking.com', reference: details.reference || reference,
+      start: details.start || start, end: details.end || end }, true);
+  } catch (error) {
+    formError(form, error.message);
+  } finally {
+    busy = false;
+    submit.disabled = false;
+  }
+}
+
+function bookingForm(booking, imported = false) {
   if (!trips.length) {
     notify('Create a trip to start adding bookings.');
     tripForm();
@@ -703,8 +755,10 @@ function bookingForm(booking) {
   }
   const trip = tripById(booking?.tripId) ?? activeTrip() ?? trips[0];
   draftFiles = [...(booking?.files ?? [])];
-  showDialog(booking ? 'Edit booking' : 'Add booking', `<form id="booking-form" data-id="${escape(booking?.id)}">
+  showDialog(imported ? 'Review Booking.com stay' : booking ? 'Edit booking' : 'Add booking', `<form id="booking-form" data-id="${escape(booking?.id)}" data-imported="${imported}">
     <div class="dialog-body">
+      ${imported ? '<p class="muted">Check the imported dates and address, and fill in any missing details.</p>'
+        : !booking ? `<div><button class="button secondary" type="button" data-action="import-booking">${icon('upload')} Import from Booking.com</button></div>` : ''}
       <div class="form-grid">
         ${selectField('Trip', 'tripId', trips.map(trip => [trip.id, trip.title]), trip.id)}
         ${selectField('Booking type', 'type', Object.entries(types).map(([key, spec]) => [key, spec.label]), booking?.type ?? 'plane')}
@@ -739,7 +793,7 @@ function bookingForm(booking) {
       </div>
       <p class="form-error" role="alert" hidden></p>
     </div>
-    ${formFooter(booking ? 'Save changes' : 'Save booking')}
+    ${formFooter(booking?.id ? 'Save changes' : 'Save booking')}
   </form>`);
   syncCategory();
   renderDraftFiles();
@@ -982,6 +1036,7 @@ document.addEventListener('submit', async event => {
   }
   if (!dialog.contains(form)) return;
   event.preventDefault();
+  if (form.id === 'booking-import-form') return reviewBookingImport(form);
   const values = formValues(form);
   if (form.id === 'bank-form') {
     await submitBankForm(form, values);
@@ -1007,6 +1062,11 @@ document.addEventListener('submit', async event => {
     const stay = values.type === 'stay';
     const { tripId, type, title, provider, reference, notes } = values;
     if (!title) return formError(form, 'Enter a booking name.');
+    const imported = form.dataset.imported === 'true';
+    const importReference = imported && stay ? reference.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (importReference && bookings.some(item => item.type === 'stay' && item.reference?.toLowerCase().replace(/[^a-z0-9]/g, '') === importReference)) {
+      return formError(form, 'A stay with this booking reference is already in your wallet.');
+    }
     if (stay && values.end < values.stayStart) return formError(form, 'Check-out must be on or after check-in.');
     if (!stay && values.arrivalDate && values.arrivalDate < values.transportStart) {
       return formError(form, 'Arrival date must be on or after departure.');
@@ -1017,14 +1077,15 @@ document.addEventListener('submit', async event => {
     }
     const previous = bookingById(form.dataset.id)?.payment;
     const previousTripId = bookingById(form.dataset.id)?.tripId;
+    const importId = importReference && importReference.length < 65 ? 'bookingcom-' + importReference : '';
     const payment = amount === null ? undefined : { amount, currency: values.currency, date: previous?.date ?? todayDate() };
     const dates = stay
       ? { start: values.stayStart, end: values.end, booked: values.booked, time: values.stayTime, address: values.address }
       : { start: values.transportStart, time: values.transportTime, arrivalDate: values.arrivalDate, arrivalTime: values.arrivalTime, from: values.from, to: values.to };
     const booking = {
-      id: form.dataset.id || crypto.randomUUID(), tripId, type, title, provider, reference, notes, ...dates, payment, files: [...draftFiles],
+      id: form.dataset.id || importId || crypto.randomUUID(), tripId, type, title, provider, reference, notes, ...dates, payment, files: [...draftFiles],
     };
-    if (await runChange(form, () => saveBooking(db, booking), form.dataset.id ? 'Booking updated.' : 'Booking added.')) {
+    if (await runChange(form, () => saveBooking(db, booking, Boolean(importId)), form.dataset.id ? 'Booking updated.' : 'Booking added.')) {
       await syncBookingRules([previousTripId, tripId]);
       if (view === 'trip' && selectedId !== tripId) navigate('trip/' + tripId);
       else {
@@ -1132,6 +1193,18 @@ document.addEventListener('click', event => {
     case 'new-booking':
       if (db) bookingForm();
       break;
+    case 'import-booking':
+      bookingImportForm();
+      break;
+    case 'open-reservation': {
+      const form = target.form;
+      try {
+        window.open(parseBookingLink(form.elements.reservationLink.value.trim()).href, '_blank', 'noopener,noreferrer');
+      } catch (error) {
+        formError(form, error.message);
+      }
+      break;
+    }
     case 'edit-trip':
       if (trip) tripForm(trip);
       break;
