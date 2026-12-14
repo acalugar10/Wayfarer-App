@@ -1,6 +1,7 @@
-const cacheName = 'wayfarer-shell-v6';
+const cacheName = 'wayfarer-shell-v7';
 const shell = [
-  './index.html', './styles.css', './app.js', './booking-import.js', './icons.js', './storage.js', './location-art.js',
+  './index.html', './styles.css?v=route', './app.js?v=route', './booking-import.js', './icons.js', './storage.js?v=route', './location-art.js',
+  './route-planner.js', './vendor/leaflet/leaflet.css', './assets/mapy-logo.svg',
   './assets/mark.png', './assets/amalfi.jpg',
   './assets/sample-flight.pdf', './assets/sample-stay.pdf', './assets/sample-train.pdf',
 ];
@@ -18,7 +19,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')
+    || url.pathname.endsWith('/mapy-config.json')) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(async () => (await caches.match(new URL('./index.html', self.location.href))) ?? Response.error()));
     return;
