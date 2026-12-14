@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { enableBanking } from './enable-banking.mjs';
@@ -10,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const token = () => randomBytes(32).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(value);
-const jsonTypes = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf' };
+const assetTypes = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf' };
 const defaultInterval = 6 * 60 * 60 * 1000;
 
 function fail(status, message) {
@@ -31,7 +32,7 @@ async function body(req) {
   fail(400, 'Invalid request.');
 }
 
-export async function createWayfarerServer({ api, origin, accessCode, directory, interval = defaultInterval }) {
+export async function createWayfarerServer({ api, origin, accessCode, directory, mapyBrowserKey, interval = defaultInterval }) {
   const host = new URL(origin).host;
   const statePath = resolve(directory, 'connection.json');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -272,6 +273,10 @@ export async function createWayfarerServer({ api, origin, accessCode, directory,
       const url = new URL(req.url, origin);
       const path = url.pathname;
       const crossSite = ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']);
+      if (path === '/mapy-config.json' && req.method === 'GET') {
+        const key = mapyBrowserKey?.trim();
+        return send(res, { key: key && key !== 'YOUR_MAPY_BROWSER_KEY' ? key : '' });
+      }
       if (path === '/api/bank/callback' && req.method === 'GET') return await serial(() => callback(req, res, url));
       if (path.startsWith('/api/bank/')) {
         const isPost = req.method === 'POST';
@@ -347,14 +352,15 @@ export async function createWayfarerServer({ api, origin, accessCode, directory,
         });
         return send(res, status());
       }
-      if (!['GET', 'HEAD'].includes(req.method) || !/^\/(?:[a-z-]+\.(?:html|css|js)|assets\/[a-z\d-]+\.(?:jpg|png|pdf))?$/.test(path)) {
+      if (!['GET', 'HEAD'].includes(req.method) || !/^\/(?:[a-z-]+\.(?:html|css|js)|assets\/[a-z\d-]+\.(?:jpg|png|pdf|svg)|vendor\/leaflet\/leaflet\.(?:js|css))?$/.test(path)) {
         fail(404, 'Not found.');
       }
       const filename = path === '/' ? 'index.html' : path.slice(1);
       const file = await readFile(resolve(root, 'dist', filename));
       res.writeHead(200, {
-        'Content-Type': jsonTypes[extname(filename)],
-        'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        'Content-Type': assetTypes[extname(filename)],
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data: https://api.mapy.com; connect-src 'self' https://api.mapy.com; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       }).end(req.method === 'HEAD' ? undefined : file);
     } catch (error) {
       const message = error.status ? error.message : 'Wayfarer could not complete the request.';
@@ -369,13 +375,15 @@ export async function createWayfarerServer({ api, origin, accessCode, directory,
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { ENABLE_BANKING_APP_ID: applicationId, ENABLE_BANKING_PRIVATE_KEY_FILE: keyFile, WAYFARER_ACCESS_CODE: accessCode } = process.env;
+  const envFile = resolve(root, '.env');
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+  const { ENABLE_BANKING_APP_ID: applicationId, ENABLE_BANKING_PRIVATE_KEY_FILE: keyFile, WAYFARER_ACCESS_CODE: accessCode, MAPY_BROWSER_API_KEY: mapyBrowserKey } = process.env;
   const port = Number(process.env.WAYFARER_PORT ?? 8787);
   const origin = 'http://127.0.0.1:' + port;
   if ((applicationId || keyFile || accessCode) && (!applicationId || !keyFile || (accessCode?.length ?? 0) < 16)) {
     throw new Error('Set the Enable Banking application ID, private key file, and a local access code of at least 16 characters.');
   }
   const api = applicationId ? enableBanking({ applicationId, privateKey: await readFile(keyFile) }) : undefined;
-  const server = await createWayfarerServer({ api, origin, accessCode, directory: resolve(root, '.banking-data') });
+  const server = await createWayfarerServer({ api, origin, accessCode, mapyBrowserKey, directory: resolve(root, '.banking-data') });
   server.listen(port, '127.0.0.1', () => console.log('Wayfarer is available at ' + origin + (api ? '' : ' (bank connection setup required).')));
 }

@@ -1,7 +1,8 @@
 import { icon } from './icons.js';
 import { copyVisibleBooking, parseBookingConfirmation, parseBookingLink } from './booking-import.js';
 import { drawLocationIllustration } from './location-art.js';
-import { openWallet, readWallet, restoreWallet, saveTrip, saveBudget, saveBooking, saveExpense, deleteBooking, deleteExpense, deleteTrip } from './storage.js';
+import { openWallet, readWallet, restoreWallet, saveTrip, saveBudget, saveRoute, saveBooking, saveExpense, deleteBooking, deleteExpense, deleteTrip } from './storage.js?v=route';
+import { mountPlanner } from './route-planner.js';
 
 const types = {
   plane: { label: 'Flight', icon: 'plane', action: 'View ticket' },
@@ -36,6 +37,7 @@ let previewUrl;
 let toastTimer;
 let draftFiles = [];
 let busy = false;
+let closePlanner;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -114,6 +116,8 @@ function navigate(hash) {
 }
 
 function render() {
+  closePlanner?.();
+  closePlanner = undefined;
   const trip = activeTrip();
   for (const link of sidebar.querySelectorAll('.nav-link')) {
     if (link.dataset.view === (trip ? 'trips' : view)) link.setAttribute('aria-current', 'page');
@@ -141,6 +145,11 @@ function render() {
   if (trip) {
     main.innerHTML = budgetOpen ? budgetPage(trip) : tripHtml(trip);
     if (budgetOpen) ensureSandboxPreview(trip);
+    else closePlanner = mountPlanner(main.querySelector('.route-planner'), trip, async route => {
+      await saveRoute(db, trip.id, route);
+      const current = tripById(trip.id);
+      if (current) current.route = route;
+    });
     const canvas = main.querySelector('.map-canvas');
     if (canvas) drawLocationIllustration(canvas);
   } else if (view === 'trips') {
@@ -190,7 +199,10 @@ function tripHtml(trip) {
           ${files.length ? fileList(files.slice(0, 3)) : '<p class="panel-empty">Attach tickets and confirmations to your bookings to find them here.</p>'}
         </section>
       </aside>
-    </div>`;
+    </div>
+    <section class="panel route-planner" aria-labelledby="route-title">
+      <div class="panel-header">${icon('pin')}<h2 id="route-title">Plan a route</h2></div>
+    </section>`;
 }
 
 function stat(name, shade, count, label) {

@@ -1,3 +1,6 @@
 .banking-data/
 banking.local.env
 *.pem
+.env
+.env.*
+!.env.example

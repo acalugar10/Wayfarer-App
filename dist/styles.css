@@ -175,6 +175,31 @@ a { color: inherit; text-decoration: none; }
 .stay-location .button { min-height: 35px; font-size: .83rem; width: 100%; margin-top: 11px; }
 .stay-location + .stay-location { border-top: 1px solid var(--border); padding-top: 13px; margin-top: 13px; }
 .panel-empty { color: var(--muted); font-size: .875rem; }
+.route-planner { margin-top: 24px; }
+.route-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.route-field { min-width: 0; }
+.route-field-controls { display: flex; gap: 6px; margin-top: 5px; }
+.route-field-controls input { flex: 1; width: 0; min-width: 0; min-height: 44px; font-size: 1rem; }
+.route-field-controls button, .swap-route { min-height: 44px; }
+.route-field-controls button[aria-pressed="true"] { border-color: var(--blue); background: #edf3ff; color: var(--blue-dark); }
+.route-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 14px 0; }
+.route-note { color: var(--muted); font-size: .875rem; }
+.route-summary { color: var(--ink); font-weight: 650; }
+.route-summary:not(:empty), .tile-message:not(:empty), .save-message:not(:empty), .search-message:not(:empty) { margin-top: 8px; }
+.route-retry { min-height: 40px; padding-inline: 5px; }
+.place-results:not(:empty) { margin-top: 4px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.place-results button { display: block; width: 100%; min-height: 44px; border: 0; padding: 6px 12px; text-align: left; background: white; }
+.place-results button + button { border-top: 1px solid var(--border); }
+.place-results button:hover, .place-results button:focus-visible { background: #eef4ff; outline-offset: -3px; }
+.place-results small { display: block; color: var(--muted); }
+.route-map { isolation: isolate; height: clamp(270px, 42vh, 430px); border-radius: 10px; background: #ebeff3; }
+.route-map.picking { cursor: crosshair; }
+.route-map .leaflet-control-attribution { font-size: 12px; }
+.route-map .route-marker { display: grid; place-items: center; border: 2px solid white; border-radius: 50%; background: var(--blue-dark); color: white; font: bold 16px/1 system-ui; box-shadow: 0 1px 5px #17243b66; }
+.route-map .marker-B { background: var(--sidebar); }
+@media (max-width: 760px) {
+  .route-fields { grid-template-columns: 1fr; gap: 12px; }
+}
 .file-list { display: grid; gap: 0; list-style: none; padding: 0; margin: 0; }
 .file-row { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 0; }
 .file-row + .file-row { border-top: 1px solid var(--border); }

@@ -101,11 +101,19 @@ export function saveTrip(db, trip) {
 }
 
 export function saveBudget(db, tripId, budget) {
+  return updateTripFields(db, tripId, { budget });
+}
+
+export function saveRoute(db, tripId, route) {
+  return updateTripFields(db, tripId, { route });
+}
+
+function updateTripFields(db, tripId, fields) {
   return change(db, ['trips'], tx => {
     const trips = tx.objectStore('trips');
     const latest = trips.get(tripId);
     latest.onsuccess = () => {
-      if (latest.result) trips.put({ ...latest.result, budget });
+      if (latest.result) trips.put({ ...latest.result, ...fields });
       else tx.abort();
     };
   });
