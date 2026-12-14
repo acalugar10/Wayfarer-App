@@ -111,18 +111,20 @@ export function saveBudget(db, tripId, budget) {
   });
 }
 
-function saveTripRecord(db, store, record) {
+function saveTripRecord(db, store, record, createOnly = false) {
   return change(db, ['trips', store], tx => {
     const parent = tx.objectStore('trips').get(record.tripId);
     parent.onsuccess = () => {
-      if (parent.result) tx.objectStore(store).put(record);
-      else tx.abort();
+      if (!parent.result) return tx.abort();
+      const records = tx.objectStore(store);
+      if (createOnly) records.add(record);
+      else records.put(record);
     };
   });
 }
 
-export function saveBooking(db, booking) {
-  return saveTripRecord(db, 'bookings', booking);
+export function saveBooking(db, booking, createOnly = false) {
+  return saveTripRecord(db, 'bookings', booking, createOnly);
 }
 
 export function saveExpense(db, expense) {
