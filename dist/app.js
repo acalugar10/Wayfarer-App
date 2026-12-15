@@ -2,7 +2,7 @@ import { icon } from './icons.js';
 import { copyVisibleBooking, parseBookingConfirmation, parseBookingLink } from './booking-import.js';
 import { drawLocationIllustration } from './location-art.js';
 import { openWallet, readWallet, restoreWallet, saveTrip, saveBudget, saveRoute, saveBooking, saveExpense, deleteBooking, deleteExpense, deleteTrip } from './storage.js?v=route';
-import { mountPlanner } from './route-planner.js';
+import { mountPlanner } from './route-planner.js?v=fast1';
 
 const types = {
   plane: { label: 'Flight', icon: 'plane', action: 'View ticket' },
@@ -1351,7 +1351,7 @@ try {
     main.focus({ preventScroll: true });
   });
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 } catch {
   document.querySelector('#top-action').hidden = true;

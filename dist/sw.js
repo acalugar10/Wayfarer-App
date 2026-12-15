@@ -1,8 +1,8 @@
-const cacheName = 'wayfarer-shell-v7';
+const cacheName = 'wayfarer-shell-v11';
 const shell = [
-  './index.html', './styles.css?v=route', './app.js?v=route', './booking-import.js', './icons.js', './storage.js?v=route', './location-art.js',
-  './route-planner.js', './vendor/leaflet/leaflet.css', './assets/mapy-logo.svg',
-  './assets/mark.png', './assets/amalfi.jpg',
+  './index.html', './styles.css?v=fast1', './app.js?v=fast1', './booking-import.js', './icons.js', './storage.js?v=fast1', './location-art.js',
+  './route-planner.js?v=fast1', './charging-stations.js?v=fast1', './vendor/leaflet/leaflet.css', './vendor/leaflet/leaflet.js', './assets/mapy-logo.svg',
+  './assets/fast-chargers.json?v=fast1', './assets/mark.png', './assets/amalfi.jpg',
   './assets/sample-flight.pdf', './assets/sample-stay.pdf', './assets/sample-train.pdf',
 ];
 
@@ -23,6 +23,16 @@ self.addEventListener('fetch', event => {
     || url.pathname.endsWith('/mapy-config.json')) return;
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).catch(async () => (await caches.match(new URL('./index.html', self.location.href))) ?? Response.error()));
+    return;
+  }
+  // Refresh application code from the network. The shell cache supports offline use.
+  if (['script', 'style'].includes(request.destination) || /\.(?:js|css)$/.test(url.pathname)) {
+    event.respondWith(fetch(request, { cache: 'no-cache' }).then(async response => {
+      if (!response.ok) return (await caches.match(request)) ?? response;
+      const cache = await caches.open(cacheName);
+      await cache.put(request, response.clone()).catch(() => {});
+      return response;
+    }).catch(async () => (await caches.match(request)) ?? Response.error()));
     return;
   }
   event.respondWith(caches.match(request).then(stored => stored ?? fetch(request)));

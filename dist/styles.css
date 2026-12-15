@@ -401,3 +401,17 @@ textarea { min-height: 67px; resize: vertical; }
 .sandbox-row span { min-width: 0; overflow-wrap: anywhere; }
 .sandbox-row small { display: block; color: var(--muted); font-size: .82rem; }
 .sandbox-panel .form-error { margin-top: 8px; }
+
+.charging-section { margin-top: 1.5rem; border-top: 1px solid #dfe6f2; padding-top: 1.5rem; }
+.charging-heading, .charging-actions, .charging-filters { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.charging-heading { justify-content: space-between; }
+.charging-heading h3 { margin: 0; }
+.charging-filters { margin: 1rem 0; }
+.charging-filters label { display: grid; gap: .4rem; font-size: 1rem; }
+.charging-filters select { min-width: 180px; }
+.charging-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; max-height: 36rem; overflow: auto; }
+.charging-card { padding: 1rem; border: 1px solid #dfe6f2; border-radius: 12px; background: #fff; }
+.charging-card h4 { margin: 0 0 .5rem; font-size: 1.05rem; }
+.charging-card p { margin: .4rem 0; font-size: .95rem; }
+.charging-actions { margin-top: .8rem; font-size: 1rem; }
+.charging-marker { display: grid; place-items: center; border: 2px solid white; border-radius: 50%; background: #16766b; color: white; box-shadow: 0 2px 6px #0004; font-size: 18px; }

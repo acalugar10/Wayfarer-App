@@ -34,6 +34,7 @@ test('exposes the restricted browser key without caching it and serves map asset
     ['/vendor/leaflet/leaflet.css', 'text/css'],
     ['/assets/mapy-logo.svg', 'image/svg+xml'],
     ['/route-planner.js', 'text/javascript'],
+    ['/assets/fast-chargers.json', 'application/json'],
   ]) {
     const response = await get(file);
     assert.equal(response.status, 200);

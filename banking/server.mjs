@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const token = () => randomBytes(32).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(value);
-const assetTypes = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf' };
+const assetTypes = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.json': 'application/json' };
 const defaultInterval = 6 * 60 * 60 * 1000;
 
 function fail(status, message) {
@@ -352,15 +352,16 @@ export async function createWayfarerServer({ api, origin, accessCode, directory,
         });
         return send(res, status());
       }
-      if (!['GET', 'HEAD'].includes(req.method) || !/^\/(?:[a-z-]+\.(?:html|css|js)|assets\/[a-z\d-]+\.(?:jpg|png|pdf|svg)|vendor\/leaflet\/leaflet\.(?:js|css))?$/.test(path)) {
+      if (!['GET', 'HEAD'].includes(req.method) || (path !== '/assets/fast-chargers.json' && !/^\/(?:[a-z-]+\.(?:html|css|js)|assets\/[a-z\d-]+\.(?:jpg|png|pdf|svg)|vendor\/leaflet\/leaflet\.(?:js|css))?$/.test(path))) {
         fail(404, 'Not found.');
       }
       const filename = path === '/' ? 'index.html' : path.slice(1);
       const file = await readFile(resolve(root, 'dist', filename));
       res.writeHead(200, {
         'Content-Type': assetTypes[extname(filename)],
+        'Cache-Control': 'no-cache',
         'Referrer-Policy': 'strict-origin-when-cross-origin',
-        'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data: https://api.mapy.com; connect-src 'self' https://api.mapy.com; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data: https://api.mapy.com; connect-src 'self' https://api.mapy.com https://overpass.private.coffee; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       }).end(req.method === 'HEAD' ? undefined : file);
     } catch (error) {
       const message = error.status ? error.message : 'Wayfarer could not complete the request.';

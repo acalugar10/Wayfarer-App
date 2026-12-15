@@ -1,3 +1,4 @@
+import { mountCharging } from './charging-stations.js?v=fast1';
 const roles = ['A', 'B'];
 const api = 'https://api.mapy.com/v1/';
 
@@ -54,7 +55,8 @@ export function mountPlanner(root, trip, save) {
     <div class="route-map" aria-label="Driving route map" hidden></div>
     <p class="route-note tile-message" role="status"></p>
     <p class="route-summary" role="status">Opening the map…</p>
-    <p class="route-note save-message" role="status"></p>`);
+    <p class="route-note save-message" role="status"></p>
+    <section class="charging-section" aria-label="EV charging stations"></section>`);
   const el = selector => root.querySelector(selector);
   const surface = el('.route-map');
   const summary = el('.route-summary');
@@ -68,6 +70,7 @@ export function mountPlanner(root, trip, save) {
   let key, L, map, tiles, line, routeRequest, resizeObserver;
   let picking = points.A ? (points.B ? null : 'B') : 'A';
   let saveRevision = 0;
+  let updateCharging;
 
   function pick(role) {
     picking = role;
@@ -113,6 +116,7 @@ export function mountPlanner(root, trip, save) {
 
   async function route() {
     routeRequest?.abort();
+    updateCharging?.(null);
     line?.remove();
     line = undefined;
     summary.textContent = '';
@@ -140,6 +144,7 @@ export function mountPlanner(root, trip, save) {
       const time = minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min';
       const distance = result.length < 1000 ? result.length + ' m' : (result.length / 1000).toLocaleString('en', { maximumFractionDigits: 1 }) + ' km';
       summary.textContent = `${time} driving · ${distance}`;
+      updateCharging?.(geometry.coordinates);
     } catch (error) {
       if (!controller.signal.aborted) message(summary, problem(error, 'Couldn’t load the route. Check your connection.'), route);
     }
@@ -251,6 +256,7 @@ export function mountPlanner(root, trip, save) {
         return link;
       };
       logo.addTo(map);
+      updateCharging = mountCharging(el(".charging-section"), L, map, lifetime);
       tiles = L.tileLayer(api + 'maptiles/basic/256/{z}/{x}/{y}?lang=en&apikey=' + encodeURIComponent(key), {
         maxZoom: 20, attribution: '<a href="https://api.mapy.com/copyright" target="_blank" rel="noopener">© Seznam.cz a.s. and others</a>',
       });
